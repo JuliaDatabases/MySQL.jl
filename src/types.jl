@@ -34,32 +34,34 @@ The `Timestamp{P}` a DATETIME/TIMESTAMP column with `decimals` fractional-second
 """
 timestamp_type(decimals::Integer) = return decimals == 0 ? Timestamp{Second} : decimals <= 3 ? Timestamp{Millisecond} : Timestamp{Microsecond}
 
-# The wire type maps to a host type. DATETIME/TIMESTAMP is given at full precision here;
-# the column-aware overload narrows it to the declared fractional precision.
+# The wire type maps to a host type. Integers use fixed-width types, never the C aliases
+# (`Cchar` is `UInt8` on aarch64 Linux, `Clong` is `Int32` on Windows), so a column decodes to
+# the same type on every platform. DATETIME/TIMESTAMP is given at full precision here; the
+# column-aware overload narrows it to the declared fractional precision.
 function juliatype(field_type)
     t = UInt32(field_type)
     if t == P.MYSQL_TYPE_BIT
         return Bit
     elseif t == P.MYSQL_TYPE_TINY || t == P.MYSQL_TYPE_ENUM
-        return Cchar
+        return Int8
     elseif t == P.MYSQL_TYPE_SHORT
-        return Cshort
+        return Int16
     elseif t == P.MYSQL_TYPE_LONG || t == P.MYSQL_TYPE_INT24
-        return Cint
+        return Int32
     elseif t == P.MYSQL_TYPE_LONGLONG
         return Int64
     elseif t == P.MYSQL_TYPE_FLOAT
-        return Cfloat
+        return Float32
     elseif t == P.MYSQL_TYPE_DECIMAL || t == P.MYSQL_TYPE_NEWDECIMAL
         return DecimalResult
     elseif t == P.MYSQL_TYPE_DOUBLE
-        return Cdouble
+        return Float64
     elseif t == P.MYSQL_TYPE_TINY_BLOB || t == P.MYSQL_TYPE_MEDIUM_BLOB ||
            t == P.MYSQL_TYPE_LONG_BLOB || t == P.MYSQL_TYPE_BLOB ||
            t == P.MYSQL_TYPE_GEOMETRY
         return DataBytes
     elseif t == P.MYSQL_TYPE_YEAR
-        return Clong
+        return Int64
     elseif t == P.MYSQL_TYPE_TIMESTAMP || t == P.MYSQL_TYPE_DATETIME
         return Timestamp{Microsecond}
     elseif t == P.MYSQL_TYPE_DATE
@@ -75,11 +77,10 @@ end
 # of types `juliatype` produces, so `--trim=safe` resolves it; `Base.unsigned(::Type)` on a
 # runtime type would be a dynamic call).
 @inline function unsigned_type(T::Type)::Type
-    T === Cchar && return Cuchar
-    T === Cshort && return Cushort
-    T === Cint && return Cuint
+    T === Int8 && return UInt8
+    T === Int16 && return UInt16
+    T === Int32 && return UInt32
     T === Int64 && return UInt64
-    T === Clong && return Culong
     return T
 end
 

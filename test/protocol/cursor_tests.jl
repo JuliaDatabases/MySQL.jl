@@ -126,20 +126,44 @@ const TYPED_COLS = [
     coldef("y"; type=P.MYSQL_TYPE_YEAR, flags=UNSIGNED),
 ]
 
+@testset "integer wire types map to fixed-width Julia types" begin
+    # Signedness comes from the UNSIGNED flag alone; the Julia type never depends on the platform
+    # (`Cchar` is `UInt8` on aarch64 Linux, so a TINYINT of -5 once decoded to 0xfb there).
+    for (wire, S, U) in ((P.MYSQL_TYPE_TINY, Int8, UInt8), (P.MYSQL_TYPE_SHORT, Int16, UInt16),
+                         (P.MYSQL_TYPE_LONG, Int32, UInt32), (P.MYSQL_TYPE_INT24, Int32, UInt32),
+                         (P.MYSQL_TYPE_LONGLONG, Int64, UInt64))
+        @test N.juliatype(wiredef(wire), N.DEFAULT_RESULT_OPTIONS) === S
+        @test N.juliatype(wiredef(wire; flags=NOT_NULL | UNSIGNED), N.DEFAULT_RESULT_OPTIONS) === U
+        @test N.juliatype(wiredef(wire; flags=0), N.DEFAULT_RESULT_OPTIONS) === Union{Missing, S}
+        @test N.juliatype(wiredef(wire; flags=UNSIGNED), N.DEFAULT_RESULT_OPTIONS) === Union{Missing, U}
+    end
+    @test N.juliatype(wiredef(P.MYSQL_TYPE_FLOAT), N.DEFAULT_RESULT_OPTIONS) === Float32
+    @test N.juliatype(wiredef(P.MYSQL_TYPE_DOUBLE), N.DEFAULT_RESULT_OPTIONS) === Float64
+    @test decode_text(N.juliatype(wiredef(P.MYSQL_TYPE_TINY), N.DEFAULT_RESULT_OPTIONS), "-5") === Int8(-5)
+    @test decode_text(N.juliatype(wiredef(P.MYSQL_TYPE_TINY; flags=NOT_NULL | UNSIGNED), N.DEFAULT_RESULT_OPTIONS), "251") === UInt8(251)
+    @test N.decode_binary(N.juliatype(wiredef(P.MYSQL_TYPE_TINY), N.DEFAULT_RESULT_OPTIONS), UInt8[0xfb], 1, 1, N.DEFAULT_RESULT_OPTIONS) === Int8(-5)
+    # Platform-varying C aliases must not name a SQL value type anywhere in the type mapping or
+    # decoders: this guard fails on every platform, not only where the alias happens to differ.
+    for file in ("types.jl", "decode.jl", "binary.jl", "load.jl")
+        src = join(filter(l -> !startswith(strip(l), "#"), readlines(joinpath(pkgdir(MySQL), "src", file))), "\n")   # code only; comments may name the aliases
+        @test !occursin(r"\bC(char|uchar|short|ushort|int|uint|long|ulong|longlong|ulonglong|float|double|wchar_t)\b", src)
+    end
+end
+
 @testset "text decoder: every 1.x mapped type" begin
     mapped = (
         P.MYSQL_TYPE_BIT => MySQL.Bit,
-        P.MYSQL_TYPE_TINY => Cchar,
-        P.MYSQL_TYPE_ENUM => Cchar,
-        P.MYSQL_TYPE_SHORT => Cshort,
-        P.MYSQL_TYPE_LONG => Cint,
-        P.MYSQL_TYPE_INT24 => Cint,
+        P.MYSQL_TYPE_TINY => Int8,
+        P.MYSQL_TYPE_ENUM => Int8,
+        P.MYSQL_TYPE_SHORT => Int16,
+        P.MYSQL_TYPE_LONG => Int32,
+        P.MYSQL_TYPE_INT24 => Int32,
         P.MYSQL_TYPE_LONGLONG => Int64,
-        P.MYSQL_TYPE_FLOAT => Cfloat,
+        P.MYSQL_TYPE_FLOAT => Float32,
         P.MYSQL_TYPE_DECIMAL => MySQL.DataDecimals.DecimalValue{MySQL.DataDecimals.Int256},
         P.MYSQL_TYPE_NEWDECIMAL => MySQL.DataDecimals.DecimalValue{MySQL.DataDecimals.Int256},
-        P.MYSQL_TYPE_DOUBLE => Cdouble,
-        P.MYSQL_TYPE_YEAR => Clong,
+        P.MYSQL_TYPE_DOUBLE => Float64,
+        P.MYSQL_TYPE_YEAR => Int64,
         P.MYSQL_TYPE_TIMESTAMP => Timestamp{Second},
         P.MYSQL_TYPE_DATE => Date,
         P.MYSQL_TYPE_TIME => Time,
@@ -160,7 +184,7 @@ const TYPED_COLS = [
         @test N.juliatype(wiredef(wire), N.DEFAULT_RESULT_OPTIONS) === DataString
     end
     @test N.juliatype(wiredef(P.MYSQL_TYPE_LONGLONG; flags=NOT_NULL | UNSIGNED), N.DEFAULT_RESULT_OPTIONS) === UInt64
-    @test N.juliatype(wiredef(P.MYSQL_TYPE_YEAR; flags=NOT_NULL | UNSIGNED), N.DEFAULT_RESULT_OPTIONS) === unsigned(Clong)
+    @test N.juliatype(wiredef(P.MYSQL_TYPE_YEAR; flags=NOT_NULL | UNSIGNED), N.DEFAULT_RESULT_OPTIONS) === UInt64
     # DATETIME/TIMESTAMP map to Timestamp{P} by the column's fractional precision (fsp)
     for (decimals, T) in ((0, Timestamp{Second}), (1, Timestamp{Millisecond}), (3, Timestamp{Millisecond}), (4, Timestamp{Microsecond}), (6, Timestamp{Microsecond}))
         @test N.juliatype(wiredef(P.MYSQL_TYPE_DATETIME; decimals=decimals), N.DEFAULT_RESULT_OPTIONS) === T
@@ -234,7 +258,7 @@ end
             text_row(nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing)]
     with_native(c -> (expect_query(c); send_resultset(c, 1, TYPED_COLS, rows))) do conn
         cur = DBInterface.execute(conn, "select typed")
-        @test Tables.schema(cur) == Tables.Schema([:i, :u, :f, :d, :s, :b, :bit, :dt, :da, :tm, :y], [Int32, Union{Missing, UInt64}, Union{Missing, Float32}, Union{Missing, MySQL.DataDecimals.DecimalValue{MySQL.DataDecimals.Int256}}, Union{Missing, DataString}, Union{Missing, DataBytes}, Union{Missing, MySQL.Bit}, Union{Missing, Timestamp{Microsecond}}, Union{Missing, Date}, Union{Missing, Time}, Union{Missing, unsigned(Clong)}])   # YEAR → unsigned(Clong): UInt64 on 64-bit, UInt32 on Windows x64
+        @test Tables.schema(cur) == Tables.Schema([:i, :u, :f, :d, :s, :b, :bit, :dt, :da, :tm, :y], [Int32, Union{Missing, UInt64}, Union{Missing, Float32}, Union{Missing, MySQL.DataDecimals.DecimalValue{MySQL.DataDecimals.Int256}}, Union{Missing, DataString}, Union{Missing, DataBytes}, Union{Missing, MySQL.Bit}, Union{Missing, Timestamp{Microsecond}}, Union{Missing, Date}, Union{Missing, Time}, Union{Missing, UInt64}])
         @test length(cur) == 2 && Base.IteratorSize(typeof(cur)) == Base.HasLength() && eltype(cur) == N.TextRow
         state = iterate(cur)
         row, st = state
@@ -244,7 +268,7 @@ end
         @test Tables.getcolumn(row, String, 5, :s) === "héllo"  broken=false   # an explicit String is still a copy
         @test Tables.getcolumn(row, Vector{UInt8}, 6, :b) == UInt8[0x00, 0x01]
         @test_throws P.ConversionError row.tm                               # 838 h does not fit Dates.Time
-        @test row.da == Date(2024, 2, 29) && row.y === unsigned(Clong)(2024)        # YEAR is an unsigned numeric (Clong: UInt64 on 64-bit, UInt32 on Windows x64)
+        @test row.da == Date(2024, 2, 29) && row.y === UInt64(2024)        # YEAR is an unsigned numeric
         @test row.dt === Timestamp{Microsecond}(2024, 2, 29, 13, 14, 15, 250, 500)         # DATETIME(6): every digit kept
         @test propertynames(row) == [:i, :u, :f, :d, :s, :b, :bit, :dt, :da, :tm, :y] && length(row) == 11
         @test Base.IndexStyle(typeof(row)) == Base.IndexLinear()
