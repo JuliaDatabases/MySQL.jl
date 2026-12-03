@@ -365,7 +365,7 @@ end
     @test N.decode_binary(Int64, reinterpret(UInt8, [typemin(Int64)]) |> collect, 1, 8, o) === typemin(Int64)
     @test N.decode_binary(UInt64, fill(0xFF, 8), 1, 8, o) === typemax(UInt64)
     @test N.decode_binary(UInt64, UInt8[0xE8, 0x07], 1, 2, o) === UInt64(2024)   # YEAR: 2-byte wire → UInt64
-    @test N.decode_binary(Int8, Vector{UInt8}(codeunits("Management")), 1, 10, o) === Int8('M')  # preserved ENUM/Cchar truncation
+    @test N.decode_binary(Int8, Vector{UInt8}(codeunits("Management")), 1, 10, o) === Int8('M')  # preserved ENUM -> Int8 truncation
     @test_throws P.ConversionError N.decode_binary(Date, UInt8[0xe8, 0x07, 0x02, 0x1d, 0x0d, 0x0e, 0x0f], 1, 7, o)
     # floats
     @test N.decode_binary(Float32, reinterpret(UInt8, [1.25f0]) |> collect, 1, 4, o) === 1.25f0

@@ -407,6 +407,16 @@ DBInterface.close!(stmt)
 res = DBInterface.execute(conn, "SELECT value FROM NullBindingTest") |> columntable
 @test isequal(res.value, [missing, 1, missing])
 
+@testset "signed and unsigned integer columns decode to fixed-width types" begin
+    DBInterface.execute(conn, "CREATE TABLE IntWidths (a TINYINT NOT NULL, b TINYINT UNSIGNED NOT NULL, c SMALLINT NOT NULL, d SMALLINT UNSIGNED NOT NULL, e INT NOT NULL, f INT UNSIGNED NOT NULL, g BIGINT NOT NULL, h BIGINT UNSIGNED NOT NULL, y YEAR NOT NULL)")
+    DBInterface.execute(conn, "INSERT INTO IntWidths VALUES (-5, 251, -300, 65000, -70000, 4000000000, -5000000000, 18446744073709551615, 2024)")
+    expected = (a = Int8[-5], b = UInt8[251], c = Int16[-300], d = UInt16[65000], e = Int32[-70000], f = UInt32[4000000000], g = Int64[-5000000000], h = UInt64[18446744073709551615], y = UInt64[2024])
+    @test columntable(DBInterface.execute(conn, "SELECT * FROM IntWidths")) == expected
+    stmt = DBInterface.prepare(conn, "SELECT * FROM IntWidths")
+    @test columntable(DBInterface.execute(stmt)) == expected
+    DBInterface.close!(stmt)
+end
+
 @testset "connection-level parameter binding (#238)" begin
     DBInterface.execute(conn, "CREATE TABLE DirectExecuteTest (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(32), value INT NULL)")
     cursor = DBInterface.execute(conn, "INSERT INTO DirectExecuteTest (name, value) VALUES (?, ?)", ("first", nothing))
