@@ -255,7 +255,7 @@ Result columns decode to the Julia types below (`Union{Missing, T}` unless the c
 | `BIT(n)` | `MySQL.Bit` |
 | `DATE`, `TIME` | `Date`, `Time` (or `Microsecond` with `time_type`) |
 | `DATETIME`/`TIMESTAMP` | `Timestamp{Second}`; with `fsp` 1–3 `Timestamp{Millisecond}`, 4–6 `Timestamp{Microsecond}` |
-| `YEAR` | `Clong` (unsigned) |
+| `YEAR` | `UInt64` |
 | `CHAR`/`VARCHAR`/`TEXT`, `BINARY`/`VARBINARY`, `ENUM`, `SET`, `JSON` | `DataString` |
 | `BLOB`, `GEOMETRY` | `DataBytes` |
 
